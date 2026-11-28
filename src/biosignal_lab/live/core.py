@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from threading import RLock
 from typing import Protocol
+from numbers import Real
 
 import numpy as np
 
@@ -17,7 +18,7 @@ class StreamInfo:
     clock: str = "device"
 
     def __post_init__(self):
-        if isinstance(self.sfreq, bool) or not np.isfinite(self.sfreq) or self.sfreq <= 0:
+        if isinstance(self.sfreq, bool) or not isinstance(self.sfreq, Real) or not np.isfinite(self.sfreq) or self.sfreq <= 0:
             raise ValueError("sfreq must be finite and positive")
         if not isinstance(self.channels, (tuple, list)) or not isinstance(self.units, (tuple, list)):
             raise ValueError("Channel names and units must be explicit sequences of strings")
@@ -80,7 +81,7 @@ class RingBuffer:
             raise ValueError("capacity and n_channels must be positive integers")
         if capacity * n_channels > 10_000_000:
             raise ValueError("Buffer exceeds 10000000-value resource limit")
-        if not np.isfinite(sfreq) or sfreq <= 0:
+        if isinstance(sfreq, bool) or not isinstance(sfreq, Real) or not np.isfinite(sfreq) or sfreq <= 0:
             raise ValueError("sfreq must be finite and positive")
         self.capacity, self.n_channels, self.sfreq = capacity, n_channels, sfreq
         self._data = np.empty((n_channels, capacity))

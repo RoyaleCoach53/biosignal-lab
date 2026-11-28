@@ -75,6 +75,12 @@ constant detrending and density scaling; the result is input-unit²/Hz. The
 reported processing duration excludes acquisition, network and display latency.
 Flat-channel flags are exact-constant controls, not clinical signal-quality
 decisions.
+Complex SOS coefficients are rejected before float conversion. Empty or
+nonfinite filters, invalid window counts and filtered values outside the safe
+real-valued spectral calculation range fail explicitly. A numerical filter
+failure invalidates that processor's state; create a fresh processor/session
+rather than retrying it as if no samples had been consumed. Sessions enter
+`fault` and do not commit the invalid output as a received result.
 
 ## Recording and playback
 
@@ -102,6 +108,10 @@ least three paired increasing measurements and reports residual RMS. Transform
 refuses extrapolation outside the observed interval unless explicitly allowed.
 Calibration residual is not an upper bound on network jitter or clock error,
 and this method does not synchronize an uncalibrated device automatically.
+Calibration requires real finite values, a positive scale, nonnegative residual
+and a strictly increasing finite range. Complex timestamps are not silently
+cast to real. A numerically unstable fit or an overflowing extrapolation raises
+an error rather than emitting nonfinite clock timestamps.
 
 `TCPDevice(socket, info, timeout=2, max_bytes=1048576)` is an explicit custom
 gateway protocol. Each frame has a four-byte unsigned network-order payload
@@ -232,6 +242,14 @@ RSS or every native allocation. Container scheduling affects timing and there
 are no real-time deadline guarantees. Physical acquisition, packet-loss detection
 against hardware sequence counters, reconnect stability, hardware timestamp
 accuracy, end-to-end latency and human usability remain incomplete gates.
+
+Property-based tests require `hypothesis>=6,<7` in the development environment.
+They compare randomized chunking, sequence gaps, timestamp jumps and buffer
+overflows against an independent retained-sample list and eviction counter,
+including unchanged state after invalid ordering. Separately generated gated
+cancellation histories verify that only committed sample indices can receive
+markers and that exact device-clock timestamps survive cancellation. These
+generated histories are software invariants, not physical acquisition evidence.
 
 The [implementation checkpoint](IMPLEMENTATION_STATUS.md) records software
 acceptance evidence and remaining gates. Current source-hashed
