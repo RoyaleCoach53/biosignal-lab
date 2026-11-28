@@ -26,9 +26,19 @@ Ruff checks passed. Documentation links are checked separately; the exact count
 changes when checkpoint documentation is added. These are local Linux results,
 not remote CI or a cross-platform verification claim. The subsequent events,
 resources and recovery update adds six meaningful Live tests. Current focused
-verification is `python -m pytest tests/live -ra`: **39 passed**, with critical
+verification at that checkpoint was `python -m pytest tests/live -ra`: **39 passed**, with critical
 Ruff and documentation link checks passing. The parent integration owns
 final combined regression/security/package/browser checks.
+
+The later numerical/property hardening rejects complex SOS and clock inputs
+before lossy float conversion, invalid affine clock objects, nonfinite clock
+extrapolation, overflowing window counts and unsafe filtered output. Five
+additional tests include two Hypothesis properties: 80 generated buffer histories
+checked against an independent list reference and 35 generated cancellation
+boundaries preserving exact committed sample-marker provenance. Current Live
+verification is **44 passed**, with critical Ruff checks and all 113 local
+documentation links passing. No physical
+hardware behavior or device latency is inferred from these tests.
 
 Current measured [CPU benchmark](benchmark-expanded-streaming-results.json)
 and [native adapter results](native-adapter-expanded-results.json) contain source
