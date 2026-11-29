@@ -4,7 +4,7 @@ Worktree: `/workspace/biosignal-worktrees/ai`, branch `ai/platform`.
 Parent integration must merge tested commits; this branch does not merge main,
 publish releases, or claim v0.7/v1.0 completion.
 
-Implemented and tested as of source commit `1754afc` (earlier evidence also retains
+Neural implementations tested as of source commit `1754afc` (earlier evidence also retains
 its original source commit `e4838e7`):
 
 - Seven classical feature baselines with complete subject-disjoint outer folds,
@@ -61,14 +61,41 @@ Fresh source-revision-bound reports preserve earlier reports:
 These demonstrations deliberately use separable synthetic inputs. No score
 establishes physiological task accuracy or scientific/clinical validity.
 
-Next action: parent integrates `1754afc` and this evidence/checkpoint commit into
-the development integration branch, then completes combined verification. No
-additional architecture or deployment scope is being opened before those final
-checks. The optional ONNX/ONNX Runtime packages were installed during exploration
-but are unused and unverified; they are not part of these implementation claims
-or required extras. Do not report ONNX deployment as complete.
+## CPU ONNX follow-up, source `26f61aa`
+
+The parent completed and preserved its prior combined verification before
+authorizing this separate deployment workstream. The optional CPU deployment
+implementation is now committed at `26f61aa`: `ai/deployment.py`, 21 targeted tests
+and [deployment documentation](ONNX_DEPLOYMENT.md). Targeted execution: **21 passed
+in 7.34 seconds**, zero failed/skipped; critical lint passed. The combined AI
+regression suites then completed **69 passed in 10.18 seconds**, with the same 20
+documented single-class-fold sklearn warnings and zero failed/skipped. This adds a verified
+subset of model deployment; it does not replace or modify earlier evidence.
+
+The module constructs only canonical fixed Conv1D/EEGNet ONNX graphs from finite
+local weights. Strict metadata and hashes, bounded protobuf/initializers/static
+shapes, no external tensor references/custom domains/functions/control flow, and
+entire canonical graph equality precede exclusive CPU Runtime initialization.
+Normalizing overflow has the same rejection semantics as native inference.
+Supported telemetry opt-out runs before sessions; native import still emitted a
+local device-ID initialization warning, documented without hiding it. No claim
+of packet-level auditing, no native initialization or an OS sandbox is made.
+
+The [source-bound CPU report](ONNX_CPU_REFERENCE.json) records actual trained
+PyTorch/ONNX probability comparisons and warm single-epoch timing for both models.
+All inputs are synthetic, and any test scores are not physiological accuracy.
+CPU inference also passed in a fresh process with torch/sklearn imports blocked.
+Required optional inference dependencies: onnx>=1.16,<2 and
+onnxruntime>=1.20,<2. Export additionally requires the existing neural extra.
+
+Next action: parent integrates the committed deployment module and this fresh
+evidence, declares the deployment extra and completes combined verification.
+Only then extend reviewed paper-based DeepConv/ShallowConv architectures through
+the existing grouped-training/safe-checkpoint system. Do not expose them as
+functional until actual tests pass. No extra model or deployment feature is
+claimed by this checkpoint.
 
 Remaining gates: real licensed task cohorts and evaluation, broader deep models,
 cross-cohort robustness, independent scientific review, training resume state,
-GPU/ONNX/TFLite/quantized/edge validation, population-level inference, and model
+GPU/broader ONNX/TFLite/quantized/edge validation, population-level inference, and model
 provenance signatures. No pretrained weights or external human data are bundled.

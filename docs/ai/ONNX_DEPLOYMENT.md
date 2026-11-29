@@ -21,7 +21,7 @@ from biosignal_lab.ai.deployment import export_onnx, load_onnx
 
 dataset = synthetic_epoch_dataset(seed=42, n_subjects=4, trials_per_subject=8)
 native, training_report = train_temporal(
-    dataset, architecture='eegnet_v1', seed=42, max_epochs=8,
+    dataset, architecture='eegnet_v1', seed=42, max_epochs=8, patience=3, batch_size=8,
 )
 # Choose representative epochs explicitly. The demo's last subject is held out.
 verification_epochs = dataset.X[-8:]
@@ -130,6 +130,21 @@ Run `python -m pytest -ra tests/test_ai_deployment.py`. Tests execute both actua
 trained architectures through CPU ONNX Runtime, compare probabilities/labels,
 exercise metadata mismatches and native overflow behavior, and reject tampered
 models before any runtime is created, including recomputed-digest attacks.
+
+The [source-bound CPU reference report](ONNX_CPU_REFERENCE.json) was generated at
+commit `26f61aa` on the recorded AMD EPYC CPU. It trains each architecture for at
+most eight epochs, with two simulated training subjects, one validation subject
+and one held-out subject (eight test epochs). Conv1D and EEGNet had synthetic
+holdout accuracies 0.875 and 0.75 respectively; these are not physiological scores
+and were not tuned to produce a passing accuracy claim. Deployment equivalence
+passed for both, with maximum absolute probability differences 5.96e-8 and
+2.98e-8. Model files were 24,213 and 10,230 bytes.
+
+Over 50 warm single-epoch observations with one CPU thread, median native/ONNX
+latencies were 0.258710/0.188189 ms for Conv1D and 0.504796/0.217087 ms for EEGNet.
+These timings include the SDK's metadata checks and normalization, and ONNX's
+native-overflow preflight. They exclude startup, file loading and acquisition;
+they are environment-specific observations, not a deployment throughput guarantee.
 
 Synthetic demonstration scores do not measure EEG motor imagery, EMG gestures,
 disease or any physiological task. No GPU, mobile, Raspberry Pi, microcontroller,
