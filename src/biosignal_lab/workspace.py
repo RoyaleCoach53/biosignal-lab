@@ -81,6 +81,14 @@ class Workspace:
                       if (match := pattern.fullmatch(file.name)) and file.is_file()
                       and not file.is_symlink())
 
+    def documents(self, project: str) -> list[str]:
+        """List saved document names without opening content or following symlinks."""
+        path = self._project(project)
+        pattern = re.compile(r"([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})\.[0-9]{8,}\.json")
+        return sorted({match.group(1) for file in path.iterdir()
+                       if (match := pattern.fullmatch(file.name)) and file.is_file()
+                       and not file.is_symlink()})
+
     def load(self, project: str, document: str, revision: int | None = None) -> dict:
         path = self._project(project)
         name = self._name(document)
