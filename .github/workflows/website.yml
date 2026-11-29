@@ -1,5 +1,14 @@
 name: Website preview checks
 on:
+  push:
+    branches: [integration/research-platform]
+    paths:
+      - 'website/**'
+      - 'src/biosignal_lab/**'
+      - '*_app.py'
+      - 'app.py'
+      - 'pyproject.toml'
+      - '.github/workflows/website.yml'
   pull_request:
     paths:
       - 'website/**'
@@ -9,6 +18,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   validate:
     runs-on: ubuntu-latest
