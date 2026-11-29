@@ -143,6 +143,9 @@ class DatasetManifest:
             or len({item.id.casefold() for item in records}) != len(records)
         ):
             raise ValueError("Manifest requires1..1000 unique enrolled records")
+        entrypoints = {(record.format, record.entrypoint.casefold()) for record in records}
+        if len(entrypoints) != len(records):
+            raise ValueError("One source entrypoint cannot be counted as multiple cohort records")
         seen = {}
         cases = {}
         for record in records:
@@ -150,9 +153,11 @@ class DatasetManifest:
                 if item.path.casefold() in cases and cases[item.path.casefold()] != item.path:
                     raise ValueError("Dataset file paths cannot collide case-insensitively")
                 cases[item.path.casefold()] = item.path
-                if item.path in seen and seen[item.path] != item.sha256:
-                    raise ValueError("Shared files cannot have conflicting checksums")
-                seen[item.path] = item.sha256
+                if item.path in seen and seen[item.path] != (item.sha256, item.max_bytes):
+                    raise ValueError(
+                        "Shared files cannot have conflicting checksums or byte limits"
+                    )
+                seen[item.path] = (item.sha256, item.max_bytes)
         if not isinstance(self.license_evidence, dict) or self.license_evidence.get("kind") not in {
             "publisher_page",
             "preserved_release_manifest",
