@@ -1,6 +1,7 @@
 # Licensed, checksum-pinned EEG and EMG workflows
 
-The `biosignal_lab.datasets` package provides actual EDF/WFDB loading, immutable
+The `biosignal_lab.datasets` package and installable
+`python -m biosignal_lab.datasets.cli` interface provide actual EDF/WFDB loading, immutable
 cohort reports and opt-in downloads. It preserves the frozen v0.3 nine-record EEG
 protocol and its existing evidence. The new general runner performs descriptive
 mean-removed signal/PSD interoperability checks; it does not replace that filtered
@@ -78,6 +79,13 @@ workflow, create a derived manifest and declare a distinct protocol:
 python tools/dataset_workflow.py preserve-eeg --output local-results/eeg-enrollment-v1.json
 python tools/dataset_workflow.py declare --manifest local-results/eeg-enrollment-v1.json --id eeg-descriptive-interop-v1 --output local-results/eeg-descriptive-protocol-v1.json
 ```
+
+Installed wheel users can run enrollment/declaration/analysis without a checkout.
+The frozen historical benchmark itself requires a trusted source checkout or
+source distribution: pass `--source-root PATH` to `frozen-eeg`, or an explicit
+`--source MANIFEST` to `preserve-eeg`. Missing source files produce a clear error;
+the CLI does not invent package-relative repository paths. The source wrapper
+`tools/dataset_workflow.py` delegates to this same installable implementation.
 
 The derived manifest records the preserved release-manifest digest. It does not
 pretend that license metadata was newly fetched. The general cache layout is
