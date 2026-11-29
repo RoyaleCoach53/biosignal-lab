@@ -447,3 +447,34 @@ def test_installable_dataset_cli_works_without_repository_for_explicit_manifest(
             ["frozen-eeg", "--cache", str(cache), "--output", str(tmp_path / "no-source-run.json")]
         )
     assert error.value.code == 1 and not (tmp_path / "no-source-run.json").exists()
+
+
+def test_manifest_json_types_fail_with_clear_schema_errors(tmp_path):
+    cache, root, manifest, protocol = synthetic_cohort(tmp_path, count=1)
+    for changes in [
+        dict(schema_version=True),
+        dict(id=[]),
+        dict(version=3),
+        dict(source_base_url=[]),
+        dict(license_id=[]),
+        dict(attribution=None),
+        dict(checksum_source_sha256=3),
+        dict(records=[None]),
+        dict(license_evidence={"kind": []}),
+    ]:
+        with pytest.raises(ValueError):
+            replace(manifest, **changes)
+    for changes in [
+        dict(files=[None]),
+        dict(files=[{"unknown": 3}]),
+        dict(modality=[]),
+        dict(format=[]),
+    ]:
+        with pytest.raises(ValueError):
+            replace(manifest.records[0], **changes)
+    with pytest.raises(ValueError):
+        replace(protocol, schema_version=True)
+    bad = tmp_path / "nonobject.json"
+    bad.write_text("[]")
+    with pytest.raises(ValueError, match="JSON object"):
+        DatasetManifest.read(bad)
