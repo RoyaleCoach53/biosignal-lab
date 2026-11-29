@@ -140,8 +140,10 @@ python -m pip install -e '.[neural,app]'
 The extra declares PyTorch/scikit-learn but cannot choose a CPU/GPU wheel index
 for every platform. Python, OS and torch compatibility must be checked by the
 installer. The tested implementation currently trains and infers on CPU only,
-with one torch thread during fitting. No GPU, ONNX/TFLite, quantization, edge or
-microcontroller support is claimed.
+with one torch thread during fitting. The optional
+[bounded CPU ONNX module](ai/ONNX_DEPLOYMENT.md) exports and verifies the two fixed
+architectures. GPU, TensorFlow Lite, quantization, edge and microcontroller
+support remain unverified.
 
 Training uses disjoint complete training/validation/test subjects. By default the
 last sorted identifier is held out for test, the penultimate for validation, and
@@ -240,5 +242,5 @@ Incomplete v0.7/v1.0 gates: affine-invariant Riemannian approaches, additional d
 task cohorts and their licenses, preprocessing fit checks beyond the caller-supplied
 feature boundary, independent cohorts/review, imbalance interventions, training
 optimizer-resume checkpoints, experiment database, robustness studies,
-ONNX/TFLite/quantization/GPU/edge/microcontroller validation. No button, registry
+broader ONNX architectures/TFLite/quantization/GPU/edge/microcontroller validation. No button, registry
 entry, accuracy claim or release-completion claim is provided for those features.
