@@ -19,6 +19,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("workflow", add_help=False, help="Validate, run or generate Python for a Studio workflow")
     sub.add_parser("ai", add_help=False, help="Reproducible synthetic grouped-learning demonstration")
+    sub.add_parser("dataset", add_help=False, help="Enroll licensed datasets and run pinned research cohorts")
     demo = sub.add_parser("demo", help="Generate deterministic example CSV with artifact")
     demo.add_argument("--output", default="sample_eeg.csv")
     demo.add_argument("--modality", choices=["eeg", "emg"], default="eeg")
@@ -51,6 +52,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["ai"]:
         from .ai.cli import main as ai_main
         return ai_main(argv[1:])
+    if argv[:1] == ["dataset"]:
+        from .datasets.cli import main as dataset_main
+        return dataset_main(argv[1:])
     parser = _parser()
     args = parser.parse_args(argv)
     if args.command == "demo":
