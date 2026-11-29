@@ -25,6 +25,8 @@ def safe_path(value):
 
 
 def secure_url(value):
+    if not isinstance(value, str):
+        raise ValueError("Dataset source URL must be text")
     parsed = urlsplit(value)
     if (
         parsed.scheme != "https"
@@ -71,11 +73,23 @@ class DatasetRecord:
     def __post_init__(self):
         if not isinstance(self.id, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", self.id):
             raise ValueError("A stable simple record ID is required")
-        if self.modality not in {"eeg", "emg"} or self.format not in {"edf", "wfdb"}:
+        if (
+            not isinstance(self.modality, str)
+            or not isinstance(self.format, str)
+            or self.modality not in {"eeg", "emg"}
+            or self.format not in {"edf", "wfdb"}
+        ):
             raise ValueError("Dataset runner supports EEG/EMG EDF and WFDB records")
-        files = tuple(
-            DatasetFile(**item) if isinstance(item, dict) else item for item in self.files
-        )
+        if not isinstance(self.files, (list, tuple)) or not 1 <= len(self.files) <= 128:
+            raise ValueError("Records require1..128 validated files")
+        try:
+            files = tuple(
+                DatasetFile(**item) if isinstance(item, dict) else item for item in self.files
+            )
+        except TypeError as error:
+            raise ValueError("Dataset file fields are missing or unsupported") from error
+        if any(not isinstance(item, DatasetFile) for item in files):
+            raise ValueError("Every record file must be a validated DatasetFile or object")
         if (
             not files
             or len(files) > 128
@@ -114,7 +128,10 @@ class DatasetManifest:
 
     def __post_init__(self):
         if (
-            self.schema_version != 1
+            type(self.schema_version) is not int
+            or self.schema_version != 1
+            or not isinstance(self.id, str)
+            or not isinstance(self.version, str)
             or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", self.id)
             or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", self.version)
         ):
@@ -126,17 +143,28 @@ class DatasetManifest:
             if secure_url(url).hostname != base.hostname:
                 raise ValueError("Publisher/license/checksum origins must match the dataset host")
         if (
-            self.license_id not in {"ODC-By-1.0", "CC-BY-4.0", "CC0-1.0"}
+            not isinstance(self.license_id, str)
+            or not isinstance(self.attribution, str)
+            or self.license_id not in {"ODC-By-1.0", "CC-BY-4.0", "CC0-1.0"}
             or not self.attribution.strip()
         ):
             raise ValueError(
                 "An explicitly reviewed supported license and attribution are required"
             )
-        if not re.fullmatch(r"[0-9a-f]{64}", self.checksum_source_sha256):
+        if not isinstance(self.checksum_source_sha256, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", self.checksum_source_sha256
+        ):
             raise ValueError("Checksum source document SHA-256 is required")
-        records = tuple(
-            DatasetRecord(**item) if isinstance(item, dict) else item for item in self.records
-        )
+        if not isinstance(self.records, (list, tuple)) or not 1 <= len(self.records) <= 1000:
+            raise ValueError("Manifest requires1..1000 validated records")
+        try:
+            records = tuple(
+                DatasetRecord(**item) if isinstance(item, dict) else item for item in self.records
+            )
+        except TypeError as error:
+            raise ValueError("Dataset record fields are missing or unsupported") from error
+        if any(not isinstance(item, DatasetRecord) for item in records):
+            raise ValueError("Every manifest record must be a validated DatasetRecord or object")
         if (
             not records
             or len(records) > 1000
@@ -158,13 +186,21 @@ class DatasetManifest:
                         "Shared files cannot have conflicting checksums or byte limits"
                     )
                 seen[item.path] = (item.sha256, item.max_bytes)
-        if not isinstance(self.license_evidence, dict) or self.license_evidence.get("kind") not in {
-            "publisher_page",
-            "preserved_release_manifest",
-            "synthetic_test_fixture",
-        }:
+        if (
+            not isinstance(self.license_evidence, dict)
+            or not isinstance(self.license_evidence.get("kind"), str)
+            or self.license_evidence.get("kind")
+            not in {
+                "publisher_page",
+                "preserved_release_manifest",
+                "synthetic_test_fixture",
+            }
+        ):
             raise ValueError("Explicit publisher/release license evidence is required")
-        if self.evidence_kind not in {"human_recordings", "synthetic_fixture"}:
+        if not isinstance(self.evidence_kind, str) or self.evidence_kind not in {
+            "human_recordings",
+            "synthetic_fixture",
+        }:
             raise ValueError("Evidence kind must distinguish synthetic from human recordings")
         object.__setattr__(self, "records", records)
 
@@ -195,7 +231,13 @@ class DatasetManifest:
         path = Path(path)
         if path.stat().st_size > 2_000_000:
             raise ValueError("Manifest exceeds size limit")
-        return cls(**json.loads(path.read_text(encoding="utf-8")))
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("Manifest must be a JSON object")
+        try:
+            return cls(**value)
+        except TypeError as error:
+            raise ValueError("Manifest fields are missing or unsupported") from error
 
     def write(self, path):
         path = Path(path)

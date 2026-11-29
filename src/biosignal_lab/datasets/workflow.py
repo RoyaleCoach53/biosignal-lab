@@ -33,9 +33,11 @@ class CohortProtocol:
 
     def __post_init__(self):
         if (
-            self.schema_version != 1
+            type(self.schema_version) is not int
+            or self.schema_version != 1
             or not isinstance(self.id, str)
             or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", self.id)
+            or not isinstance(self.manifest_sha256, str)
             or not re.fullmatch(r"[0-9a-f]{64}", self.manifest_sha256)
         ):
             raise ValueError("Require versioned protocol ID and exact enrolled-manifest SHA-256")
