@@ -6,6 +6,7 @@
     "test": "playwright test",
     "test:studio": "playwright test --config playwright.studio.config.mjs",
     "test:studio-backend": "playwright test --config playwright.studio-backend.config.mjs",
+    "test:projects": "playwright test --config playwright.projects.config.mjs",
     "dev": "vite",
     "build": "node scripts/poster.mjs && vite build",
     "preview": "vite preview"

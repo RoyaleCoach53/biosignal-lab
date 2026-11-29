@@ -13,6 +13,7 @@ import streamlit as st
 from biosignal_lab.models import Recording, AnalysisResults
 from biosignal_lab.studio import Workflow, Executor, Cache, builtin_registry
 from biosignal_lab.studio.editor import frontend_available, render_editor, clean_view_state
+from biosignal_lab.studio.experiments import pack_experiment, experiment_digest
 
 
 st.set_page_config(page_title="BioSignal Studio", page_icon="🧬", layout="wide")
@@ -29,6 +30,8 @@ if "studio_workflow" not in st.session_state:
     st.session_state.studio_redo = []
     st.session_state.studio_cache = Cache()
 st.session_state.setdefault("studio_groups", [])
+if "studio_cache" not in st.session_state:
+    st.session_state.studio_cache = Cache()
 
 
 def set_graph(value, *, history=True):
@@ -43,6 +46,19 @@ def set_graph(value, *, history=True):
 workflow = Workflow.from_dict(st.session_state.studio_workflow)
 st.session_state.studio_positions, st.session_state.studio_groups = clean_view_state(
     workflow, st.session_state.studio_positions, st.session_state.studio_groups)
+project_context = st.session_state.get("studio_project_context")
+if project_context:
+    saved = experiment_digest(pack_experiment(workflow, st.session_state.studio_positions,
+                                              st.session_state.studio_groups)) == project_context.get("experiment_sha256")
+    label = "Saved configuration" if saved else "Unsaved changes"
+    st.caption(f"{label} · {project_context.get('project_title', 'Local project')} · "
+               f"{project_context.get('document', 'experiment')} · revision {project_context.get('revision', 'unknown')}")
+    st.caption("A saved configuration is separate from an executed scientific result. Opening never runs nodes.")
+if st.session_state.get("biosignal_platform_navigation"):
+    if st.button("Save or open experiments in Projects"):
+        st.switch_page("workspace_app.py")
+else:
+    st.caption("Use platform_app.py to save and reopen this experiment through Projects in the same session.")
 source_root = os.environ.get("BIOSIGNAL_STUDIO_SOURCE_ROOT")
 executor = Executor(registry, cache=st.session_state.studio_cache,
                     source_root=Path(source_root) if source_root else None,
@@ -77,7 +93,7 @@ if frontend_available():
                    groups=st.session_state.studio_groups,
                    graph_digest=workflow.digest, errors=errors,
                    event_ack=st.session_state.get("studio_editor_event"),
-                   key="scientific_graph_editor", default=None)
+                   key=f"scientific_graph_editor_{st.session_state.get('studio_load_generation', 0)}", default=None)
     if isinstance(event, dict) and event.get("event_id") != st.session_state.get("studio_editor_event"):
         st.session_state.studio_editor_event = event.get("event_id")
         if event.get("graph_digest") == workflow.digest:

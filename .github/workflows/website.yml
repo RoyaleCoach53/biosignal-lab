@@ -6,6 +6,9 @@ on:
       - 'src/biosignal_lab/**'
       - '.github/workflows/website.yml'
       - 'pyproject.toml'
+      - 'platform_app.py'
+      - 'studio_app.py'
+      - 'workspace_app.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,3 +68,27 @@ jobs:
               raise SystemExit("Studio did not become healthy within 30 seconds")
           PY
           npm run test:studio-backend
+      - name: Verify saved project and Studio recovery
+        working-directory: website
+        env:
+          STREAMLIT_BROWSER_GATHER_USAGE_STATS: 'false'
+          SITE_PLATFORM_URL: 'http://127.0.0.1:8504'
+        run: |
+          python -m streamlit run ../platform_app.py --server.headless true --server.address 127.0.0.1 --server.port 8504 > /tmp/biosignal-platform.log 2>&1 &
+          platform_pid=$!
+          trap 'kill "$platform_pid" 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import time
+          from urllib.request import urlopen
+          for attempt in range(120):
+              try:
+                  with urlopen("http://127.0.0.1:8504/_stcore/health", timeout=1) as response:
+                      if response.read() == b"ok":
+                          break
+              except OSError:
+                  pass
+              time.sleep(.25)
+          else:
+              raise SystemExit("Platform did not become healthy within 30 seconds")
+          PY
+          npm run test:projects
