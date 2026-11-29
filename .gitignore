@@ -35,6 +35,11 @@ local-results/
 *.h5
 *.hdf5
 *.mat
+*.onnx
+*.onnx.data
+*.dat
+*.hea
+*.atr
 *_raw.csv
 
 # Editor and operating-system files

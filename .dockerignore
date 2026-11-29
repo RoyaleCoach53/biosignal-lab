@@ -27,5 +27,9 @@ data
 **/*.[Hh]5
 **/*.[Hh][Dd][Ff]5
 **/*.[Mm][Aa][Tt]
+**/*.[Oo][Nn][Nn][Xx]
+**/*.[Dd][Aa][Tt]
+**/*.[Hh][Ee][Aa]
+**/*.[Aa][Tt][Rr]
 website/node_modules
 website/dist
