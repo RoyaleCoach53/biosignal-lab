@@ -133,7 +133,10 @@ The caller's cancellation event is not modified by an internal failure. Already
 running native calls must return before execution can finish; hard preemption is
 not claimed. One `Cache` can belong to only one active execution; concurrent or
 reentrant use of the same cache fails clearly. Direct cache access is not a
-general-purpose thread-safe API. Durable resumable execution remains incomplete.
+general-purpose thread-safe API. Explicit data-only local checkpoint recovery is
+now available for supported pure-node outputs; see [the format and restart
+contract](studio/DURABLE_CHECKPOINTS.md). Distributed execution and arbitrary
+cross-version migration remain incomplete.
 
 Custom `Definition` objects require explicit `Registry.register(..., trusted=True)`.
 No installed entry points or untrusted workflow fields trigger automatic plugin

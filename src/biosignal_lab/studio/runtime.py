@@ -4,12 +4,14 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_EXCEPTION
+from contextlib import nullcontext
 import copy
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, asdict
 import hashlib
 import inspect
 from importlib.metadata import version, PackageNotFoundError
 import json
+import platform
 from pathlib import Path
 import threading
 import time
@@ -181,6 +183,10 @@ def source_fingerprint() -> str:
 
 
 def definition_fingerprint(definition):
+    contract = {"kind": definition.kind, "revision": definition.revision, "pure": definition.pure,
+                "parallel_safe": definition.parallel_safe,
+                "inputs": {key: asdict(port) for key, port in definition.inputs.items()},
+                "outputs": {key: asdict(port) for key, port in definition.outputs.items()}}
     try:
         source = inspect.getsourcefile(definition.run)
     except TypeError:
@@ -192,9 +198,9 @@ def definition_fingerprint(definition):
             function_source = ""
         return fingerprint({"file_sha256": hashlib.sha256(Path(source).read_bytes()).hexdigest(),
                             "callable": getattr(definition.run, "__qualname__", type(definition.run).__qualname__),
-                            "function_source": function_source, "revision": definition.revision})
+                            "function_source": function_source, "contract": contract})
     # Explicit revision is the trust contract for opaque, reviewed extensions.
-    return fingerprint({"kind": definition.kind, "revision": definition.revision})
+    return fingerprint({"contract": contract})
 
 
 def data_bytes(value) -> int:
@@ -355,14 +361,19 @@ class ExecutionResult:
 class Executor:
     def __init__(self, registry: Registry, *, limits: Limits | None = None,
                  cache: Cache | None = None, source_root: Path | None = None,
-                 max_workers: int = 1):
+                 max_workers: int = 1, checkpoint=None):
         if type(max_workers) is not int or not 1 <= max_workers <= 4:
             raise ValueError("max_workers must be an integer in 1..4")
         self.registry = registry
         self.limits = limits or Limits()
         self.cache = cache or Cache()
-        self.source_root = source_root
+        self.source_root = Path(source_root) if source_root is not None else None
         self.max_workers = max_workers
+        if checkpoint is not None:
+            from .checkpoint import CheckpointStore
+            if not isinstance(checkpoint, CheckpointStore):
+                raise TypeError("checkpoint must be an explicit CheckpointStore")
+        self.checkpoint = checkpoint
 
     def validate(self, workflow: Workflow) -> list:
         if len(workflow.nodes) > self.limits.max_nodes:
@@ -430,141 +441,173 @@ class Executor:
                 dependencies[package] = version(package)
             except PackageNotFoundError:
                 pass
-        pending = list(order)
-        records_by_id = {}
         definitions = {node.id: self.registry[node.kind] for node in order}
+        definition_hashes = {node.id: definition_fingerprint(definitions[node.id]) for node in order}
+        identity = {"workflow_sha256": workflow.digest, "source_sha256": source_hash,
+                    "dependencies": dependencies, "definitions": definition_hashes,
+                    "execution": {"limits": asdict(self.limits), "max_workers": self.max_workers,
+                                  "python": platform.python_version(),
+                                  "source_root_sha256": fingerprint(str(self.source_root.resolve()))
+                                  if self.source_root is not None else None}}
+        session = self.checkpoint.session(identity) if self.checkpoint is not None else nullcontext(None)
+        with session as journal:
+            pending = list(order)
+            records_by_id = {}
 
-        def check_control():
-            if context.cancel.is_set():
-                raise ExecutionCancelled("Workflow cancelled between nodes")
-            if time.perf_counter() - started > self.limits.max_seconds:
-                raise WorkflowError("Workflow exceeded cooperative time limit")
+            def check_control():
+                if context.cancel.is_set():
+                    raise ExecutionCancelled("Workflow cancelled between nodes")
+                if time.perf_counter() - started > self.limits.max_seconds:
+                    raise WorkflowError("Workflow exceeded cooperative time limit")
 
-        def notify(node_id, state):
-            if progress:
-                progress(node_id, state)
+            def notify(node_id, state):
+                if progress:
+                    progress(node_id, state)
 
-        def admit(ticket, value):
-            nonlocal used_bytes
-            node, definition, inputs, key, cached, tick = ticket
-            check_control()
-            if not isinstance(value, dict) or set(value) != set(definition.outputs):
-                raise WorkflowError("Node returned incorrect output ports")
-            for port, item in value.items():
-                contract = definition.outputs[port]
-                _port_check(item, contract)
-                values = (item.data_uv.size if isinstance(item, Recording) else
-                          item.data.size if contract.kind in {"signal", "epochs"} else
-                          item.X.size if contract.kind in {"dataset", "epoch_dataset"} else 0)
-                if values > self.limits.max_signal_values:
-                    raise WorkflowError("Node output exceeds configured sample-value limit")
-            size = data_bytes(value)
-            if used_bytes + size > self.limits.max_output_bytes:
-                raise WorkflowError("Workflow exceeds retained-output byte limit")
-            # Main thread owns detached results; workers cannot retain aliases.
-            value = detached(value)
-            _readonly_arrays(value)
-            if definition.pure and not cached:
-                self.cache.put(key, value)
-            used_bytes += size
-            outputs[node.id] = value
-            records_by_id[node.id] = {"node": node.id, "kind": node.kind, "revision": definition.revision,
-                                      "input_sha256": fingerprint(inputs), "output_sha256": fingerprint(value),
-                                      "cache_hit": cached, "seconds": time.perf_counter() - tick}
-            notify(node.id, "cached" if cached else "completed")
-
-        # Only reviewed pure definitions may overlap. Unmarked plugins and
-        # side-effecting operations form serial barriers; default remains serial.
-        pool = ThreadPoolExecutor(max_workers=self.max_workers) if self.max_workers > 1 else None
-        try:
-            while pending:
+            def admit(ticket, value):
+                nonlocal used_bytes
+                node, definition, inputs, key, cached, tick, checkpoint_hit, binding = ticket
                 check_control()
-                ready = [node for node in pending if all(link.node in outputs for link in node.inputs.values())]
-                first = ready[0]  # validate() guarantees an acyclic graph.
-                batch = [first]
-                first_definition = definitions[first.id]
-                if pool and first_definition.pure and first_definition.parallel_safe:
-                    copied_bytes = sum(data_bytes(outputs[link.node][link.port]) for link in first.inputs.values())
-                    for candidate in ready[1:]:
-                        definition = definitions[candidate.id]
-                        if len(batch) >= self.max_workers or not definition.pure or not definition.parallel_safe:
-                            break  # Unreviewed or side-effecting nodes are serial barriers.
-                        extra = sum(data_bytes(outputs[link.node][link.port]) for link in candidate.inputs.values())
-                        if (len(batch) < self.max_workers and definition.pure and definition.parallel_safe
-                                and copied_bytes + extra <= self.limits.max_parallel_input_bytes):
-                            batch.append(candidate)
-                            copied_bytes += extra
-                tickets, results, futures = [], {}, {}
-                for node in batch:
-                    definition = definitions[node.id]
-                    inputs = {port: outputs[link.node][link.port] for port, link in node.inputs.items()}
-                    tick = time.perf_counter()
-                    notify(node.id, "running")
-                    try:
-                        check_control()
-                        for port, value in inputs.items():
-                            _port_check(value, definition.inputs[port])
-                        key = fingerprint({"kind": node.kind, "revision": definition.revision,
-                                           "parameters": node.parameters, "inputs": inputs,
-                                           "dependencies": dependencies, "source_sha256": source_hash,
-                                           "definition_sha256": definition_fingerprint(definition)})
-                        cached_value = self.cache.get(key) if definition.pure else None
-                        cached = cached_value is not None
-                        ticket = (node, definition, inputs, key, cached, tick)
-                        tickets.append(ticket)
-                        if cached:
-                            results[node.id] = cached_value
-                        elif pool and len(batch) > 1:
-                            # All snapshotting/cache access/callbacks happen here,
-                            # not on worker threads. Plugin code receives copies.
-                            futures[node.id] = pool.submit(definition.run, detached(inputs), detached(node.parameters), context)
+                if not isinstance(value, dict) or set(value) != set(definition.outputs):
+                    raise WorkflowError("Node returned incorrect output ports")
+                for port, item in value.items():
+                    contract = definition.outputs[port]
+                    _port_check(item, contract)
+                    values = (item.data_uv.size if isinstance(item, Recording) else
+                              item.data.size if contract.kind in {"signal", "epochs"} else
+                              item.X.size if contract.kind in {"dataset", "epoch_dataset"} else 0)
+                    if values > self.limits.max_signal_values:
+                        raise WorkflowError("Node output exceeds configured sample-value limit")
+                size = data_bytes(value)
+                if used_bytes + size > self.limits.max_output_bytes:
+                    raise WorkflowError("Workflow exceeds retained-output byte limit")
+                # Main thread owns detached results; workers cannot retain aliases.
+                value = detached(value)
+                _readonly_arrays(value)
+                checkpoint_status, skip_reason = "not_enabled", None
+                if journal is not None:
+                    checkpoint_status = "impure"
+                    if definition.pure:
+                        if checkpoint_hit:
+                            checkpoint_status = "restored"
                         else:
-                            results[node.id] = definition.run(detached(inputs), detached(node.parameters), context)
-                    except ExecutionCancelled:
-                        raise
-                    except Exception as exc:
-                        notify(node.id, "failed")
-                        raise NodeExecutionError(node.id, exc) from exc
-                if futures:
-                    remaining = max(0, self.limits.max_seconds - (time.perf_counter() - started))
-                    completed, incomplete = wait(futures.values(), timeout=remaining, return_when=FIRST_EXCEPTION)
-                    failures = [(node_id, future.exception()) for node_id, future in futures.items()
-                                if future in completed and future.exception() is not None]
-                    if failures:
-                        context.cancel.set()  # Wake cooperative siblings before shutdown waits.
-                        node_id, cause = failures[0]
-                        notify(node_id, "failed")
-                        if isinstance(cause, ExecutionCancelled):
-                            raise cause
-                        raise NodeExecutionError(node_id, cause) from cause
-                    if incomplete:
-                        context.cancel.set()
-                        raise WorkflowError("Workflow exceeded cooperative time limit")
-                for ticket in tickets:
-                    node = ticket[0]
-                    try:
-                        value = futures[node.id].result() if node.id in futures else results[node.id]
-                        admit(ticket, value)
-                        pending.remove(node)
-                    except ExecutionCancelled:
-                        raise
-                    except Exception as exc:
-                        notify(node.id, "failed")
-                        raise NodeExecutionError(node.id, exc) from exc
-        except BaseException:
-            context.cancel.set()
-            raise
-        finally:
-            # Already-running native calls finish before returning; cancellation
-            # is cooperative and never leaves hidden workers behind.
-            if pool:
-                pool.shutdown(wait=True, cancel_futures=True)
-        records = [records_by_id[node.id] for node in order]
-        outputs = {node.id: outputs[node.id] for node in order}
-        return ExecutionResult(outputs, {"schema_version": 1, "workflow": workflow.to_dict(),
-                               "workflow_sha256": workflow.digest, "dependencies": dependencies,
-                               "source_sha256": source_hash,
-                               "nodes": records, "retained_output_bytes": used_bytes,
-                               "max_workers": self.max_workers,
-                               "seconds": time.perf_counter() - started,
-                               "scope": "Local scientific execution; no clinical validation; no raw data embedded."})
+                            from .checkpoint import CheckpointUnsupported
+                            try:
+                                journal.save(node.id, key, binding, value)
+                                checkpoint_status = "saved"
+                            except CheckpointUnsupported as exc:
+                                checkpoint_status, skip_reason = "unsupported", str(exc)
+                if definition.pure and (not cached or checkpoint_hit):
+                    self.cache.put(key, value)
+                used_bytes += size
+                outputs[node.id] = value
+                records_by_id[node.id] = {"node": node.id, "kind": node.kind, "revision": definition.revision,
+                                          "input_sha256": fingerprint(inputs), "output_sha256": fingerprint(value),
+                                          "cache_hit": cached, "checkpoint_hit": checkpoint_hit,
+                                          "checkpoint_status": checkpoint_status, "checkpoint_skip_reason": skip_reason,
+                                          "seconds": time.perf_counter() - tick}
+                notify(node.id, "cached" if cached else "completed")
+
+            # Only reviewed pure definitions may overlap. Unmarked plugins and
+            # side-effecting operations form serial barriers; default remains serial.
+            pool = ThreadPoolExecutor(max_workers=self.max_workers) if self.max_workers > 1 else None
+            try:
+                while pending:
+                    check_control()
+                    ready = [node for node in pending if all(link.node in outputs for link in node.inputs.values())]
+                    first = ready[0]  # validate() guarantees an acyclic graph.
+                    batch = [first]
+                    first_definition = definitions[first.id]
+                    if pool and first_definition.pure and first_definition.parallel_safe:
+                        copied_bytes = sum(data_bytes(outputs[link.node][link.port]) for link in first.inputs.values())
+                        for candidate in ready[1:]:
+                            definition = definitions[candidate.id]
+                            if len(batch) >= self.max_workers or not definition.pure or not definition.parallel_safe:
+                                break  # Unreviewed or side-effecting nodes are serial barriers.
+                            extra = sum(data_bytes(outputs[link.node][link.port]) for link in candidate.inputs.values())
+                            if (len(batch) < self.max_workers and definition.pure and definition.parallel_safe
+                                    and copied_bytes + extra <= self.limits.max_parallel_input_bytes):
+                                batch.append(candidate)
+                                copied_bytes += extra
+                    tickets, results, futures = [], {}, {}
+                    for node in batch:
+                        definition = definitions[node.id]
+                        inputs = {port: outputs[link.node][link.port] for port, link in node.inputs.items()}
+                        tick = time.perf_counter()
+                        notify(node.id, "running")
+                        try:
+                            check_control()
+                            for port, value in inputs.items():
+                                _port_check(value, definition.inputs[port])
+                            key = fingerprint({"kind": node.kind, "revision": definition.revision,
+                                               "parameters": node.parameters, "inputs": inputs,
+                                               "dependencies": dependencies, "source_sha256": source_hash,
+                                               "definition_sha256": definition_hashes[node.id]})
+                            binding = {"kind": node.kind, "revision": definition.revision,
+                                       "definition_sha256": definition_hashes[node.id],
+                                       "input_sha256": fingerprint(inputs),
+                                       "parameters_sha256": fingerprint(node.parameters)}
+                            cached_value = self.cache.get(key) if definition.pure else None
+                            checkpoint_hit = False
+                            if cached_value is None and definition.pure and journal is not None:
+                                cached_value = journal.load(node.id, key, binding)
+                                checkpoint_hit = cached_value is not None
+                            cached = cached_value is not None
+                            ticket = (node, definition, inputs, key, cached, tick, checkpoint_hit, binding)
+                            tickets.append(ticket)
+                            if cached:
+                                results[node.id] = cached_value
+                            elif pool and len(batch) > 1:
+                                # All snapshotting/cache access/callbacks happen here,
+                                # not on worker threads. Plugin code receives copies.
+                                futures[node.id] = pool.submit(definition.run, detached(inputs), detached(node.parameters), context)
+                            else:
+                                results[node.id] = definition.run(detached(inputs), detached(node.parameters), context)
+                        except ExecutionCancelled:
+                            raise
+                        except Exception as exc:
+                            notify(node.id, "failed")
+                            raise NodeExecutionError(node.id, exc) from exc
+                    if futures:
+                        remaining = max(0, self.limits.max_seconds - (time.perf_counter() - started))
+                        completed, incomplete = wait(futures.values(), timeout=remaining, return_when=FIRST_EXCEPTION)
+                        failures = [(node_id, future.exception()) for node_id, future in futures.items()
+                                    if future in completed and future.exception() is not None]
+                        if failures:
+                            context.cancel.set()  # Wake cooperative siblings before shutdown waits.
+                            node_id, cause = failures[0]
+                            notify(node_id, "failed")
+                            if isinstance(cause, ExecutionCancelled):
+                                raise cause
+                            raise NodeExecutionError(node_id, cause) from cause
+                        if incomplete:
+                            context.cancel.set()
+                            raise WorkflowError("Workflow exceeded cooperative time limit")
+                    for ticket in tickets:
+                        node = ticket[0]
+                        try:
+                            value = futures[node.id].result() if node.id in futures else results[node.id]
+                            admit(ticket, value)
+                            pending.remove(node)
+                        except ExecutionCancelled:
+                            raise
+                        except Exception as exc:
+                            notify(node.id, "failed")
+                            raise NodeExecutionError(node.id, exc) from exc
+            except BaseException:
+                context.cancel.set()
+                raise
+            finally:
+                # Already-running native calls finish before returning; cancellation
+                # is cooperative and never leaves hidden workers behind.
+                if pool:
+                    pool.shutdown(wait=True, cancel_futures=True)
+            records = [records_by_id[node.id] for node in order]
+            outputs = {node.id: outputs[node.id] for node in order}
+            return ExecutionResult(outputs, {"schema_version": 1, "workflow": workflow.to_dict(),
+                                   "workflow_sha256": workflow.digest, "dependencies": dependencies,
+                                   "source_sha256": source_hash,
+                                   "nodes": records, "retained_output_bytes": used_bytes,
+                                   "max_workers": self.max_workers, "checkpoint_enabled": journal is not None,
+                                   "seconds": time.perf_counter() - started,
+                                   "scope": "Local scientific execution; no clinical validation; no raw data embedded."})

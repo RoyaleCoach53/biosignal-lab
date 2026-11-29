@@ -110,3 +110,35 @@ Exact next action: parent integrate this final commit, freeze source, run the
 combined packaging/Docker/security/regression gates and publication checks. Do
 not expand this workstream before those final combined checks. External physical
 hardware, independent methods review and real user evaluation remain incomplete.
+
+## Data-only durable recovery follow-up
+
+Branch `studio/durable-checkpoints` starts at verified integration `8f46265`.
+`CheckpointStore` is an explicit SDK option for supported completed pure outputs;
+UI/CLI do not automatically write recordings. The original LRU owner lock and
+reviewed parallel execution remain intact. Exact workflow/source/dependency/
+definition+port contract/Python/execution-limit/worker/source-root identities bind
+store sessions, and current content-derived inputs bind every restored node.
+
+Implemented uncompressed immutable JSON/raw-array archives, explicit package-type
+allowlist, bounded ZIP preflight, per-array hashes and output fingerprints,
+constructor dtype and repeated-reference/copy allocation preflight, static
+symlink-ancestor checks, OS crash-released exclusive ownership, capacity limits
+and no-replace publication. Unsupported output shapes/types/budgets are reported
+as unpersisted, not successful recovery. Private outside-checkout storage is
+required by the documented usage contract; caches can contain raw data and labels.
+Checksums detect corruption, not malicious rewrites by an authorized filesystem
+writer. See `DURABLE_CHECKPOINTS.md` for exact format/limits/unsupported types.
+
+Actual focused verification: **18 checkpoint tests passed** in 4.69 s, including
+an abrupt subprocess exit followed by a fresh process restoring a completed pure
+node without rerunning its instrumented calculation. Changed source/software/
+workflow/definitions/settings and corrupted records reject; changed file content
+misses old keys and preserves old records. Constructor uint8-to-float64 expansion
+and repeated references reject before NumPy allocation. Entire Studio regression
+suite: **69 passed, no skips** in 7.59 s. Critical Ruff and `git diff --check` pass.
+These local results do not replace final merged-package/CI validation or establish
+cross-version/distributed recovery, physical hardware or independent review.
+
+Exact next action: parent integrate this commit, rerun final combined checks as
+needed, and preserve phase-one immutable scientific/package/Docker evidence.
