@@ -419,3 +419,31 @@ def test_manifest_rejects_duplicate_records_and_conflicting_shared_file_budgets(
     )
     with pytest.raises(ValueError, match="byte limits"):
         replace(manifest, records=(first, changed))
+
+
+def test_installable_dataset_cli_works_without_repository_for_explicit_manifest(
+    tmp_path, monkeypatch
+):
+    from biosignal_lab.datasets import cli
+
+    cache, root, manifest, protocol = synthetic_cohort(tmp_path, count=1)
+    source = tmp_path / "manifest.json"
+    manifest.write(source)
+    target = tmp_path / "declared.json"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "_source_candidates", lambda: iter(()))
+    assert (
+        cli.main(
+            ["declare", "--manifest", str(source), "--id", "wheel-cohort", "--output", str(target)]
+        )
+        == 0
+    )
+    assert CohortProtocol.read(target).manifest_sha256 == manifest.sha256
+    with pytest.raises(SystemExit) as error:
+        cli.main(["preserve-eeg", "--output", str(tmp_path / "no-source.json")])
+    assert error.value.code == 1 and not (tmp_path / "no-source.json").exists()
+    with pytest.raises(SystemExit) as error:
+        cli.main(
+            ["frozen-eeg", "--cache", str(cache), "--output", str(tmp_path / "no-source-run.json")]
+        )
+    assert error.value.code == 1 and not (tmp_path / "no-source-run.json").exists()
