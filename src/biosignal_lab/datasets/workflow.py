@@ -185,6 +185,13 @@ def _wfdb_signal(record, root, seconds, max_samples):
         "source_header_sha256": next(
             item.sha256 for item in record.files if item.path == record.entrypoint + ".hea"
         ),
+        "adc_res": list(raw.adc_res),
+        "signal_format": list(raw.fmt),
+        "byte_offset": list(raw.byte_offset),
+        "samps_per_frame": list(raw.samps_per_frame),
+        "skew": list(raw.skew),
+        "base_time": raw.base_time.isoformat() if raw.base_time is not None else None,
+        "base_date": raw.base_date.isoformat() if raw.base_date is not None else None,
         "adc_gain": list(raw.adc_gain),
         "baseline": list(raw.baseline),
         "adc_zero": list(raw.adc_zero),

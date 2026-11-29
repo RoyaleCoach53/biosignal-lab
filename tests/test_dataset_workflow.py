@@ -293,10 +293,16 @@ def test_download_checksum_and_expanded_size_fail_without_cache_artifact(tmp_pat
     monkeypatch.setattr(module.urllib.request, "build_opener", lambda *a: Opener())
     with pytest.raises(DatasetIntegrityError):
         fetch_file(manifest, item, cache, download=True, accepted_license="CC0-1.0")
+    small = replace(item, max_bytes=2)
+    small_record = replace(
+        manifest.records[0],
+        files=tuple(
+            small if entry.path == item.path else entry for entry in manifest.records[0].files
+        ),
+    )
+    small_manifest = replace(manifest, records=(small_record,))
     with pytest.raises(DatasetIntegrityError):
-        fetch_file(
-            manifest, replace(item, max_bytes=2), cache, download=True, accepted_license="CC0-1.0"
-        )
+        fetch_file(small_manifest, small, cache, download=True, accepted_license="CC0-1.0")
     assert not path.exists() and not list(root.glob(".download-*"))
 
 
@@ -391,3 +397,25 @@ def test_frozen_eeg_cli_keeps_original_protocol_and_failure_exit_status(tmp_path
     )
     assert protocol.read_bytes() == before
     assert not list(tmp_path.glob(".frozen-eeg-*"))
+
+
+def test_cache_retrieval_cannot_bypass_enrolled_byte_limit(tmp_path):
+    cache, root, manifest, protocol = synthetic_cohort(tmp_path, count=1)
+    declared = manifest.records[0].files[1]
+    with pytest.raises(ValueError, match="exact enrolled"):
+        fetch_file(manifest, replace(declared, max_bytes=declared.max_bytes + 1), cache)
+    with pytest.raises(DatasetIntegrityError, match="streaming byte"):
+        sha256_file(root / declared.path, max_bytes=2)
+
+
+def test_manifest_rejects_duplicate_records_and_conflicting_shared_file_budgets(tmp_path):
+    cache, root, manifest, protocol = synthetic_cohort(tmp_path, count=2)
+    first, second = manifest.records
+    with pytest.raises(ValueError, match="source entrypoint"):
+        replace(manifest, records=(first, replace(first, id="another-id")))
+    shared = first.files[1]
+    changed = replace(
+        second, files=(second.files[0], replace(shared, max_bytes=shared.max_bytes + 1))
+    )
+    with pytest.raises(ValueError, match="byte limits"):
+        replace(manifest, records=(first, changed))

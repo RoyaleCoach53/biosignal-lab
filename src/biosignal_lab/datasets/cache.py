@@ -26,10 +26,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         )
 
 
-def sha256_file(path):
+def sha256_file(path, *, max_bytes=None):
     digest = hashlib.sha256()
+    count = 0
     with Path(path).open("rb") as file:
         for block in iter(lambda: file.read(1024 * 1024), b""):
+            count += len(block)
+            if max_bytes is not None and count > max_bytes:
+                raise DatasetIntegrityError("Cached file exceeds streaming byte bound")
             digest.update(block)
     return digest.hexdigest()
 
@@ -85,6 +89,8 @@ def fetch_file(
     accepted_license=None,
     allowed_hosts=("physionet.org",),
 ):
+    if not any(item == declared for record in manifest.records for declared in record.files):
+        raise ValueError("Cache retrieval requires an exact enrolled file and byte bound")
     base = external_cache(cache)
     root = base / manifest.id / manifest.version
     if not root.resolve().is_relative_to(base):
@@ -102,7 +108,7 @@ def fetch_file(
         if (
             not path.is_file()
             or path.stat().st_size > item.max_bytes
-            or sha256_file(path) != item.sha256
+            or sha256_file(path, max_bytes=item.max_bytes) != item.sha256
         ):
             raise DatasetIntegrityError(
                 "Existing cached file fails checksum/size; it was not overwritten"
