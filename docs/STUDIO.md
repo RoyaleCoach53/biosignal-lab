@@ -157,7 +157,14 @@ The additional real scientific catalogue includes FFT amplitude, complex STFT,
 PSD spectrograms, DPSS multitaper PSD, spectral entropy, custom band integration,
 bipolar reference, PLV, bad-channel candidates, event epochs/baseline/averaging,
 EMG descriptors/activation candidates, explicit-reviewed MNE ICA, and optional
-PyWavelets CWT. CWT outputs are labeled coefficients rather than calibrated PSD.
+PyWavelets CWT and DWT. Both outputs are labeled coefficients rather than
+calibrated PSD. The `dwt` node uses a named discrete wavelet (default db4),
+an explicit decomposition level (default 3), and symmetric boundary extension.
+Its JSON retains the original sample count, channel order, input amplitude
+unit and ordered approximation/detail arrays (A_L, D_L, ..., D1).
+Subbands are not exact physiological frequency bands. The node computes
+coefficient lengths before allocation and rejects oversized outputs or
+levels above the boundary-safe limit.
 Large JSON transforms are checked against a 200,000-value budget before their
 core allocation. ICA requires `reviewed=true` and an explicit component list;
 reaching its convergence limit fails execution. No component is automatically

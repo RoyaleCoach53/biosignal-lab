@@ -211,6 +211,41 @@ def _wavelet(i, p, c):
                     "scope": "Coefficient normalization depends on wavelet/scale; edge effects remain."}}
 
 
+def _dwt_validate(p):
+    _parameters(p, {"wavelet": "text", "level": "integer"})
+    if not 1 <= len(p.get("wavelet", "db4")) <= 64:
+        raise ValueError("Discrete wavelet name must contain 1..64 characters")
+    if not 1 <= p.get("level", 3) <= 16:
+        raise ValueError("DWT level must be in [1,16]")
+
+
+def _dwt(i, p, c):
+    import pywt
+
+    signal = i["signal"]
+    name, level = p.get("wavelet", "db4"), p.get("level", 3)
+    wavelet = pywt.Wavelet(name)
+    samples = signal.data.shape[1]
+    if level > pywt.dwt_max_level(samples, wavelet.dec_len):
+        raise ValueError("Wavelet level exceeds boundary-safe decomposition limit")
+    # Compute exact symmetric-extension coefficient lengths before transforming.
+    lengths = []
+    for _ in range(level):
+        samples = pywt.dwt_coeff_len(samples, wavelet.dec_len, "symmetric")
+        lengths.append(samples)
+    count = len(signal.channels) * (sum(lengths) + lengths[-1])
+    _json_budget(c, count)
+    coefficients = engine.discrete_wavelet(signal, wavelet=name, level=level)
+    return {"out": {**_base(signal),
+                    "representation": "discrete wavelet coefficients, not calibrated PSD",
+                    "wavelet": name, "level": level, "boundary_mode": "symmetric",
+                    "input_samples": signal.data.shape[1], "input_amplitude_unit": signal.unit,
+                    "coefficient_order": [f"A{level}"] + [f"D{k}" for k in range(level, 0, -1)],
+                    "coefficients": [part.tolist() for part in coefficients],
+                    "shape_order": ["subband", "channel", "coefficient"],
+                    "scope": "Decimated wavelet coefficients have scale/boundary-dependent interpretation; subbands are not exact EEG frequency bands."}}
+
+
 def register_scientific_nodes(registry):
     signal = Port("signal")
     definitions = [
@@ -256,6 +291,8 @@ def register_scientific_nodes(registry):
     if find_spec("pywt") is not None:
         definitions.append(Definition("wavelet", {"signal": signal}, {"out": Port("json")}, _wavelet, _wavelet_validate,
                                       description="PyWavelets CWT real/imaginary coefficients; explicitly not calibrated PSD"))
+        definitions.append(Definition("dwt", {"signal": signal}, {"out": Port("json")}, _dwt, _dwt_validate,
+                                      description="Discrete wavelet decomposition with symmetric boundary extension and bounded coefficient output"))
     for definition in definitions:
         definition = replace(definition, parallel_safe=definition.kind != "ica")
         registry.register(definition, trusted=True)

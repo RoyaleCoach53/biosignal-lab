@@ -99,6 +99,39 @@ def test_wavelet_coefficients_are_not_mislabeled_as_spectral_density():
         run(source_registry(samples=8000), Node("large", "wavelet", inputs={"signal": Connection("source")}))
 
 
+def test_dwt_reconstructs_odd_length_signals_and_preserves_metadata():
+    pywt = pytest.importorskip("pywt")
+    result = run(source_registry(samples=501),
+                 Node("dwt", "dwt", {"wavelet": "db4", "level": 3},
+                      {"signal": Connection("source")}))
+    value = result.outputs["dwt"]["out"]
+    original = result.outputs["source"]["out"]
+    parts = [np.asarray(part) for part in value["coefficients"]]
+    reconstructed = pywt.waverec(parts, value["wavelet"], mode=value["boundary_mode"], axis=-1)
+    np.testing.assert_allclose(reconstructed[:, :value["input_samples"]], original.data, atol=1e-12)
+    assert value["coefficient_order"] == ["A3", "D3", "D2", "D1"]
+    assert value["channels"] == ["A", "B"]
+    assert value["input_amplitude_unit"] == "uV"
+    assert value["reference"] == "synthetic_reference"
+    assert "not calibrated PSD" in value["representation"]
+
+
+def test_dwt_rejects_invalid_level_and_oversized_output_before_transform(monkeypatch):
+    pytest.importorskip("pywt")
+    from biosignal_lab import engine
+
+    with pytest.raises(WorkflowError, match="integer"):
+        run(source_registry(), Node("dwt", "dwt", {"level": True}, {"signal": Connection("source")}))
+    with pytest.raises(NodeExecutionError, match="boundary-safe"):
+        run(source_registry(samples=8),
+            Node("dwt", "dwt", {"level": 3}, {"signal": Connection("source")}))
+    def forbidden(*args, **kwargs):
+        pytest.fail("DWT reached transform before resource preflight")
+    monkeypatch.setattr(engine, "discrete_wavelet", forbidden)
+    with pytest.raises(NodeExecutionError, match="200000-value budget"):
+        run(source_registry(samples=110000), Node("dwt", "dwt", inputs={"signal": Connection("source")}))
+
+
 def test_ica_requires_explicit_review_and_real_mne_reconstruction():
     pytest.importorskip("mne")
     pytest.importorskip("sklearn")
