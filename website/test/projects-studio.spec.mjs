@@ -60,8 +60,16 @@ test("Studio experiment saves immutable revisions and reopens graph/layout witho
     // The success notice renders before the updated revision selector. Wait for
     // its new value before opening it so the rerender cannot close its popup.
     await expect.poll(()=>revision.evaluate(element=>element.value??element.textContent)).toContain("2");
-    await revision.press("ArrowDown");
-    await page.getByRole("option",{name:"1",exact:true}).click();
+    // Click the visible combobox rather than relying on ArrowDown to open it:
+    // Streamlit can already have focus or be reconciling the new widget.
+    const earlier=page.getByRole("option",{name:"1",exact:true});
+    await expect(async()=>{
+      if(!await earlier.isVisible()) await revision.click();
+      await expect(earlier).toBeVisible({timeout:1500});
+      await earlier.click({timeout:1500});
+      await expect.poll(()=>revision.evaluate(element=>element.value??element.textContent),
+                        {timeout:3000}).toBe("1");
+    }).toPass({timeout:15000});
     await page.getByRole("button",{name:"Open experiment in Studio",exact:true}).click();
     await expect(frame(page).getByRole("button",{name:"Edit parameters for demo",exact:true})).toBeVisible();
     expect((await downloadJSON(page,"Download workflow")).nodes[0].parameters.seed).toBe(7);
