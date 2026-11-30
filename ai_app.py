@@ -22,7 +22,7 @@ with st.sidebar:
     models = (["lda", "logistic", "svm", "random_forest", "knn", "gradient_boosting", "qda"]
               if representation == "Spectral tone features" else ["temporal_conv1d_v1"]
               if representation == "Temporal Conv1D" else ["eegnet_v1"]
-              if representation == "EEGNet" else ["csp_lda", "log_euclidean"])
+              if representation == "EEGNet" else ["csp_lda", "log_euclidean", "affine_invariant"])
     model_name = st.selectbox("Classifier", models)
     n_subjects = st.slider("Simulated subjects", 3, 20, 8)
     n_trials = st.slider("Trials per subject", 4, 40, 16, 2)
@@ -35,7 +35,7 @@ with st.sidebar:
 st.write("Every outer test subject is excluded from fitting both the scaler and classifier. Confidence intervals resample whole simulated subjects. The Python API supports validated feature datasets and explicitly licensed, checksum-pinned local caches.")
 if run:
     try:
-        if nested and model_name not in {"logistic", "csp_lda", "log_euclidean"}:
+        if nested and model_name not in {"logistic", "csp_lda", "log_euclidean", "affine_invariant"}:
             st.error("Choose logistic, CSP/LDA or covariance geometry for this demonstration's nested search.")
         else:
             with st.spinner("Evaluating held-out subjects…"):

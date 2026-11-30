@@ -125,9 +125,10 @@ def test_real_subject_grouped_csp_and_covariance_nodes():
     pytest.importorskip("sklearn")
     workflow = Workflow((Node("epochs", "ai_covariance_demo", {"n_subjects": 4, "trials_per_subject": 8}),
                          Node("csp", "csp_evaluate", {"model": "csp_lda", "bootstrap_samples": 100}, {"dataset": Connection("epochs")}),
-                         Node("covariance", "csp_evaluate", {"model": "log_euclidean", "bootstrap_samples": 100}, {"dataset": Connection("epochs")})))
+                         Node("covariance", "csp_evaluate", {"model": "log_euclidean", "bootstrap_samples": 100}, {"dataset": Connection("epochs")}),
+                         Node("airm", "csp_evaluate", {"model": "affine_invariant", "bootstrap_samples": 100}, {"dataset": Connection("epochs")})))
     execution = Executor(builtin_registry()).execute(workflow)
-    for name in ("csp", "covariance"):
+    for name in ("csp", "covariance", "airm"):
         report = execution.outputs[name]["out"]
         assert report["n_subjects"] == 4 and report["n_samples"] == 32
         assert all(not set(f["train_subjects"]) & set(f["test_subjects"]) for f in report["folds"])

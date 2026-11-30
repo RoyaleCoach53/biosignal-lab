@@ -1,7 +1,7 @@
 """Training-only spatial baselines for epoched research data.
 
-CSP is binary log-variance classification. The covariance baseline uses a
-log-Euclidean metric on regularized SPD matrices, not the affine-invariant metric.
+CSP is binary log-variance classification. Two distinct covariance baselines use
+log-Euclidean and affine-invariant geometry on regularized SPD matrices.
 """
 from __future__ import annotations
 
@@ -218,23 +218,128 @@ class LogEuclideanClassifier:
         return self.classes_[distances.argmin(axis=1)]
 
 
+def _spd_eigh(matrix):
+    # Enforce symmetry explicitly before the Hermitian eigensolver.
+    matrix = np.asarray(matrix, dtype=float)
+    if not np.isfinite(matrix).all():
+        raise ValueError("Nonfinite SPD matrix; rescale covariance input")
+    values, vectors = np.linalg.eigh(matrix * .5 + matrix.swapaxes(-1, -2) * .5)
+    if np.any(values <= 0) or not np.isfinite(values).all():
+        raise ValueError("Covariances must be numerically strictly positive definite")
+    return values, vectors
+
+
+def _spd_function(matrix, function):
+    values, vectors = _spd_eigh(matrix)
+    with np.errstate(over="raise", invalid="raise", divide="raise"):
+        try:
+            result = (vectors * function(values)[..., None, :]) @ vectors.swapaxes(-1, -2)
+        except FloatingPointError as exc:
+            raise ValueError("SPD matrix function overflow; rescale covariance input") from exc
+    if not np.isfinite(result).all():
+        raise ValueError("Nonfinite SPD matrix function")
+    return result
+
+
+def _airm_tangent(mean, covariances):
+    inverse = _spd_function(mean, lambda x: 1 / np.sqrt(x))
+    whitened = inverse @ covariances @ inverse
+    values, vectors = _spd_eigh(whitened)
+    logs = np.log(values)
+    tangents = (vectors * logs[..., None, :]) @ vectors.swapaxes(-1, -2)
+    squared_distances = np.sum(logs ** 2, axis=-1)
+    return tangents.mean(axis=0), squared_distances
+
+
+def _airm_mean(covariances):
+    """Bounded Karcher mean: exp-map updates with monotone backtracking.
+
+    The tangent norm is the stopping criterion. Nonconvergence is a failure,
+    not an automatic substitution of the log-Euclidean mean.
+    """
+    # The log-Euclidean mean is an initializer only.
+    logarithms = _spd_function(covariances, np.log)
+    values, vectors = np.linalg.eigh(logarithms.mean(axis=0))
+    mean = (vectors * np.exp(values)[None, :]) @ vectors.T
+    for _ in range(64):
+        tangent, distances = _airm_tangent(mean, covariances)
+        norm = np.linalg.norm(tangent, "fro")
+        if norm <= 1e-8:
+            return mean
+        cost = float(distances.mean())
+        square_root = _spd_function(mean, np.sqrt)
+        values, vectors = np.linalg.eigh(tangent)
+        for exponent in range(16):
+            step = 2.0 ** (-exponent)
+            update = (vectors * np.exp(step * values)[None, :]) @ vectors.T
+            candidate = square_root @ update @ square_root
+            candidate = candidate * .5 + candidate.T * .5
+            _, candidate_distances = _airm_tangent(candidate, covariances)
+            if float(candidate_distances.mean()) <= cost + 1e-14 * max(1., cost):
+                mean = candidate
+                break
+        else:
+            raise ValueError("Affine-invariant covariance mean line search failed")
+    tangent, _ = _airm_tangent(mean, covariances)
+    if np.linalg.norm(tangent, "fro") <= 1e-8:
+        return mean
+    raise ValueError("Affine-invariant covariance mean did not converge in 64 iterations")
+
+
+class AffineInvariantClassifier(LogEuclideanClassifier):
+    """Nearest Karcher class mean using affine-invariant SPD distances.
+
+    Per-epoch identity shrinkage is explicit and is not itself invariant to
+    arbitrary invertible channel transformations. There is no probability
+    calibration or portable model export.
+    """
+
+    def _matrices(self, X):
+        if X.shape[1] > 64 or len(X) * X.shape[1] ** 2 > 2_000_000:
+            raise ValueError("Affine-invariant covariance computation exceeds bounded matrix budget")
+        return _covariances(X, self.regularization)
+
+    def fit(self, X, y):
+        X, y = _epochs(X), np.asarray(y)
+        classes = np.unique(y)
+        if y.ndim != 1 or len(y) != len(X) or not 2 <= len(classes) <= 32:
+            raise ValueError("Require 2..32 classes and one label per epoch")
+        covariance = self._matrices(X)
+        means = np.array([_airm_mean(covariance[y == label]) for label in classes])
+        self.classes_, self.means_ = classes, means
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def predict(self, X):
+        X = _epochs(X)
+        if not hasattr(self, "means_"):
+            raise ValueError("Covariance classifier must be fitted before prediction")
+        if X.shape[1] != self.n_features_in_:
+            raise ValueError("Covariance channel count differs from training")
+        covariance = self._matrices(X)
+        distances = np.column_stack([_airm_tangent(mean, covariance)[1] for mean in self.means_])
+        return self.classes_[distances.argmin(axis=1)]
+
+
 def evaluate_epochs(dataset: EpochDataset, model="csp_lda", cv="loso", n_splits=5,
                     seed=42, n_components=4, regularization=.01, param_grid=None,
                     inner_splits=3, bootstrap_samples=1000):
-    """Evaluate CSP/LDA or log-Euclidean covariance with complete held-out subjects.
+    """Evaluate CSP/LDA or SPD covariance geometry with complete held-out subjects.
 
     Spatial fitting and class means occur inside each fold, including nested
     tuning. The caller must choose a valid prior reference, montage and epochs.
     """
     if not isinstance(dataset, EpochDataset):
         raise TypeError("dataset must be an EpochDataset")
-    if model not in {"csp_lda", "log_euclidean"}:
-        raise ValueError("Epoch model must be csp_lda or log_euclidean")
+    if model not in {"csp_lda", "log_euclidean", "affine_invariant"}:
+        raise ValueError("Epoch model must be csp_lda, log_euclidean or affine_invariant")
 
     def factory(name, ignored_seed):
         _, _, pipeline, preprocessing = _sklearn()
         if name == "log_euclidean":
             return LogEuclideanClassifier(regularization)
+        if name == "affine_invariant":
+            return AffineInvariantClassifier(regularization)
         from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
         return pipeline.make_pipeline(CSPTransformer(n_components, regularization),
                                       preprocessing.StandardScaler(),
@@ -252,14 +357,17 @@ def evaluate_epochs(dataset: EpochDataset, model="csp_lda", cv="loso", n_splits=
     if model == "csp_lda":
         report["features"] = [f"csp_log_variance_{i+1}" for i in range(count)] if count is not None else []
     else:
-        report["features"] = ["symmetric_log_covariance"]
+        report["features"] = ["symmetric_spd_covariance" if model == "affine_invariant" else "symmetric_log_covariance"]
     for fold, components in zip(report["folds"], used_components):
         fold["executed_parameters"] = {"n_components": components if model == "csp_lda" else None,
                                         "covariance_shrinkage": fold["selected_parameters"].get(
                                             "csptransformer__regularization" if model == "csp_lda" else "regularization", regularization)}
     report["base_parameters"] = {"n_components": n_components if model == "csp_lda" else None,
                              "covariance_shrinkage": regularization,
-                             "geometry": "log_euclidean" if model == "log_euclidean" else "generalized_eigenvectors"}
+                             "geometry": {"csp_lda": "generalized_eigenvectors", "log_euclidean": "log_euclidean",
+                                          "affine_invariant": "affine_invariant_riemannian"}[model]}
+    if model == "affine_invariant":
+        report["limitations"].append("Affine-invariant geometry applies to SPD matrices; per-epoch identity shrinkage is not invariant under arbitrary invertible channel transforms.")
     report["features_note"] = "Spatial filters are fitted separately in each fold; component indices do not denote shared maps. n_features is null when tuned dimensions vary."
     report["limitations"].append("Spatial filters are mixtures of scalp channels, not inferred neural sources.")
     return report
