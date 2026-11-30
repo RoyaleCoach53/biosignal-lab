@@ -69,6 +69,41 @@ def test_udp_oversize_malformed_frame_and_timeout_are_closed():
     sender.close()
 
 
+@pytest.mark.parametrize("error_number,expected_type", [(10040, ValueError), (9, OSError)])
+def test_udp_receive_oserror_closes_and_normalizes_only_oversize(error_number, expected_type):
+    class FailingDatagramSocket:
+        closed = False
+
+        def getpeername(self):
+            return ("127.0.0.1", 5000)
+
+        def getsockopt(self, *_):
+            return socket.SOCK_DGRAM
+
+        def settimeout(self, _):
+            pass
+
+        def recv(self, size):
+            assert size == 65
+            raise OSError(error_number, "simulated receive error")
+
+        def close(self):
+            self.closed = True
+
+    connection = FailingDatagramSocket()
+    device = UDPDevice(connection, info(), max_bytes=64)
+    with pytest.raises(expected_type) as failure:
+        device.read()
+    if error_number == 10040:
+        assert "bounded" in str(failure.value)
+        assert isinstance(failure.value.__cause__, OSError)
+    else:
+        assert failure.value.errno == error_number
+    assert connection.closed
+    with pytest.raises(RuntimeError, match="closed"):
+        device.read()
+
+
 def test_udp_requires_explicit_connected_datagram_peer():
     receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:

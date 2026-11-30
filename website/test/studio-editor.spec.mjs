@@ -43,16 +43,24 @@ test("connects typed ports, rejects incompatible ports and cycles, and disconnec
 
 test("supports keyboard movement, node deletion, undo/redo and acknowledged revisions",async({page})=>{
   await open(page);const frame=editor(page);
+  // Control acknowledgments before the first edit; postMessage delivery is asynchronous.
+  await page.evaluate(()=>{window.autoAcknowledge=false;});
   await frame.getByRole("button",{name:"Move node demo",exact:true}).focus();
   await page.keyboard.press("ArrowRight");
-  expect((await latest(page)).positions.demo.x).toBe(10);
-  await page.evaluate(()=>{window.autoAcknowledge=false;const event=window.bridgeEvents.at(-1);window.args={...window.args,...event,event_ack:event.event_id,graph_digest:"acknowledged-v2"};window.renderEditor();});
+  await expect.poll(async()=> (await latest(page))?.positions.demo.x).toBe(10);
+  const move=await latest(page);
+  await page.evaluate(()=>{const event=window.bridgeEvents.at(-1);window.args={...window.args,...event,event_ack:event.event_id,graph_digest:"acknowledged-v2"};window.renderEditor();});
+  await expect(frame.getByRole("status",{name:"Editor status"})).toContainText("synchronized with Python");
   await frame.getByRole("button",{name:"Undo",exact:true}).click();
-  expect((await latest(page)).positions.demo.x).toBe(0);
-  expect((await latest(page)).graph_digest).toBe("acknowledged-v2");
+  await expect.poll(async()=> (await latest(page))?.positions.demo.x).toBe(0);
+  const undo=await latest(page);
+  expect(undo.event_id).not.toBe(move.event_id);
+  expect(undo.graph_digest).toBe("acknowledged-v2");
   await page.evaluate(()=>{const event=window.bridgeEvents.at(-1);window.args={...window.args,...event,event_ack:event.event_id};window.renderEditor();window.autoAcknowledge=true;});
+  await expect(frame.getByRole("status",{name:"Editor status"})).toContainText("synchronized with Python");
   await frame.getByRole("button",{name:"Redo",exact:true}).click();
-  expect((await latest(page)).positions.demo.x).toBe(10);
+  await expect.poll(async()=> (await latest(page))?.positions.demo.x).toBe(10);
+  expect((await latest(page)).event_id).not.toBe(undo.event_id);
   await frame.getByRole("button",{name:"Move node report",exact:true}).focus();
   await page.keyboard.press("Delete");
   await expect.poll(async()=> (await latest(page))?.workflow.nodes.map(node=>node.id)).toEqual(["demo","analysis"]);

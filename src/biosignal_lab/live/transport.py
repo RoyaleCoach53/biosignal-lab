@@ -7,6 +7,7 @@ provide an authenticated encrypted socket established by the caller.
 """
 from __future__ import annotations
 
+import errno
 import json
 import inspect
 import socket
@@ -148,8 +149,15 @@ class UDPDevice:
         if isinstance(n_samples, bool) or not isinstance(n_samples, int) or n_samples < 1:
             raise ValueError("n_samples must be positive")
         try:
-            # An extra byte detects truncated oversized datagrams portably.
-            message = self._socket.recv(self.max_bytes + 1)
+            # POSIX commonly returns a truncated datagram; Winsock instead
+            # raises WSAEMSGSIZE. Both must reject the frame and close.
+            try:
+                message = self._socket.recv(self.max_bytes + 1)
+            except OSError as exc:
+                if (getattr(exc, "winerror", None) == 10040
+                        or exc.errno in (errno.EMSGSIZE, 10040)):
+                    raise ValueError("Expected a bounded binary acquisition frame") from exc
+                raise
             return _decode_message(message, self.info, n_samples, self.max_bytes)
         except Exception:
             self.close()
