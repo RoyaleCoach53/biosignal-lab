@@ -63,10 +63,12 @@ def test_smoke_requires_one_complete_result_record():
 
 
 def test_docker_runtime_mount_is_readable_without_exposing_logs(tmp_path, monkeypatch):
+    import os
     import stat
     smoke = tmp_path / "private-checkout-helper.py"
     smoke.write_text("# public helper")
     smoke.chmod(0o600)
+    original_mode = stat.S_IMODE(smoke.stat().st_mode)
     output = tmp_path / "results"
     output.mkdir()
     calls = []
@@ -80,8 +82,16 @@ def test_docker_runtime_mount_is_readable_without_exposing_logs(tmp_path, monkey
     result = verification.verify_docker(tmp_path, "a" * 40, None, FakeCommands(), smoke)
     staged = output / "runtime_smoke.container.py"
     assert staged.read_bytes() == smoke.read_bytes()
-    assert stat.S_IMODE(staged.stat().st_mode) == 0o444
-    assert stat.S_IMODE(smoke.stat().st_mode) == 0o600
+    staged_mode = stat.S_IMODE(staged.stat().st_mode)
+    if os.name == "nt":
+        # Windows chmod exposes the read-only attribute, not POSIX ACL bits.
+        assert staged_mode & stat.S_IREAD
+        assert not (staged_mode & stat.S_IWRITE)
+    else:
+        assert staged_mode == 0o444
+        assert original_mode == 0o600
+    assert stat.S_IMODE(smoke.stat().st_mode) == original_mode
     assert calls[1][calls[1].index("--network") + 1] == "none"
     assert str(staged) + ":/tmp/runtime_smoke.py:ro" in calls[1]
+    assert calls[1].count("-v") == 1
     assert result["checks"]["synthetic"] is True
