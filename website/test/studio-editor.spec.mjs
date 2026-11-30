@@ -14,12 +14,12 @@ test("loads typed graph, edits parameters and safely adds only registered nodes"
   await frame.getByRole("button",{name:"Edit parameters for demo",exact:true}).click();
   await frame.getByLabel("Parameter object (JSON)").fill('{"sfreq":500,"duration_s":12,"n_channels":4}');
   await frame.getByRole("button",{name:"Apply parameters"}).click();
-  expect((await latest(page)).workflow.nodes[0].parameters.sfreq).toBe(500);
+  await expect.poll(async()=> (await latest(page))?.workflow.nodes[0].parameters.sfreq).toBe(500);
   expect((await latest(page)).graph_digest).toBe("fixture-v1");
   await frame.getByLabel("Find a node").fill("processed");
   await expect(frame.getByLabel("Node type").locator("option")).toHaveCount(1);
   await frame.getByRole("button",{name:"Add node",exact:true}).click();
-  expect((await latest(page)).workflow.nodes.at(-1)).toEqual({id:"processed",kind:"processed",parameters:{},inputs:{}});
+  await expect.poll(async()=> (await latest(page))?.workflow.nodes.at(-1)).toEqual({id:"processed",kind:"processed",parameters:{},inputs:{}});
   await expect(frame.getByRole("status",{name:"Editor status"})).toContainText("synchronized with Python");
 });
 
@@ -30,7 +30,7 @@ test("connects typed ports, rejects incompatible ports and cycles, and disconnec
   // Fit avoids overlaps between the new node and the initial source.
   await frame.getByRole("button",{name:"Arrange",exact:true}).click();
   await output(frame,"analysis","out","analysis");await input(frame,"processed","analysis","analysis");
-  expect((await latest(page)).workflow.nodes.at(-1).inputs).toEqual({analysis:{node:"analysis",port:"out"}});
+  await expect.poll(async()=> (await latest(page))?.workflow.nodes.at(-1).inputs).toEqual({analysis:{node:"analysis",port:"out"}});
   await output(frame,"report","out","json");await input(frame,"analysis","signal","recording");
   await expect(frame.getByRole("status",{name:"Editor status"})).toContainText("Incompatible");
   expect((await latest(page)).workflow.nodes[1].inputs.signal.node).toBe("demo");
@@ -38,7 +38,7 @@ test("connects typed ports, rejects incompatible ports and cycles, and disconnec
   await expect(frame.getByRole("status",{name:"Editor status"})).toContainText("cycle");
   await frame.getByText("Connections and keyboard instructions",{exact:true}).click();
   await frame.getByRole("button",{name:"Disconnect analysis.out → processed.analysis",exact:true}).click();
-  expect((await latest(page)).workflow.nodes.at(-1).inputs).toEqual({});
+  await expect.poll(async()=> (await latest(page))?.workflow.nodes.at(-1).inputs).toEqual({});
 });
 
 test("supports keyboard movement, node deletion, undo/redo and acknowledged revisions",async({page})=>{
@@ -71,7 +71,7 @@ test("queues rapid edits until the parent acknowledges its revision",async({page
   await page.evaluate(()=>{window.autoAcknowledge=false;});
   await frame.getByRole("button",{name:"Move node demo",exact:true}).focus();
   await page.keyboard.press("ArrowRight");await page.keyboard.press("ArrowRight");await page.keyboard.press("ArrowRight");
-  expect(await page.evaluate(()=>window.bridgeEvents.length)).toBe(1);
+  await expect.poll(()=>page.evaluate(()=>window.bridgeEvents.length)).toBe(1);
   expect((await latest(page)).positions.demo.x).toBe(10);
   await page.evaluate(()=>{const event=window.bridgeEvents[0];window.renderEditor({...window.args,...event,event_ack:event.event_id,graph_digest:"new-server-revision"});});
   await expect.poll(()=>page.evaluate(()=>window.bridgeEvents.length)).toBe(2);
@@ -88,6 +88,7 @@ test("drag changes persisted positions, zoom and pan change only viewport",async
   await page.mouse.move(x+50,y+55,{steps:8});await page.mouse.up();
   await expect.poll(async()=> (await latest(page))?.positions.demo.x).toBeGreaterThan(0);
   const value=await latest(page);expect(value.positions.demo.x).toBeGreaterThan(0);expect(value.positions.demo.y).toBeGreaterThan(30);
+  await expect(frame.getByRole("status",{name:"Editor status"})).toContainText("synchronized with Python");
   const count=await page.evaluate(()=>window.bridgeEvents.length);
   const zoom=await frame.getByLabel("Zoom level").innerText();
   await frame.getByRole("button",{name:"Zoom in",exact:true}).click();
