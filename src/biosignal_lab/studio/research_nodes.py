@@ -171,7 +171,7 @@ def _epoch_dataset(i, p, c):
 
 
 def _csp_validate(p):
-    _parameters(p, {"model": ("csp_lda", "log_euclidean"), "n_components": "integer", "regularization": "number",
+    _parameters(p, {"model": ("csp_lda", "log_euclidean", "affine_invariant"), "n_components": "integer", "regularization": "number",
                     "cv": ("loso", "group"), "n_splits": "integer", "seed": "integer", "bootstrap_samples": "integer"})
     _ai_evaluate_validate({key: value for key, value in p.items() if key not in {"model", "n_components", "regularization"}})
     if not 2 <= p.get("n_components", 2) <= 16 or not 0 < p.get("regularization", .01) <= 1:
@@ -220,7 +220,7 @@ def register_research_nodes(registry):
                    description="Seeded multichannel variance classes with synthetic subjects; no motor-imagery or physiological claim"),
         Definition("csp_evaluate", {"dataset": Port("epoch_dataset")}, {"out": Port("json")},
                    _csp_evaluate, _csp_validate, pure=False,
-                   description="Actual training-only CSP+LDA or log-Euclidean covariance evaluation in subject-disjoint folds"),
+                   description="Actual training-only CSP+LDA or log-Euclidean/affine-invariant covariance evaluation in subject-disjoint folds"),
     ]:
         registry.register(definition, trusted=True)
     if find_spec("biosignal_lab.engine") is not None:

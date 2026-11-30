@@ -5,7 +5,8 @@ import pytest
 pytest.importorskip("sklearn")
 
 from biosignal_lab.ai import (CSPTransformer, EpochDataset, LogEuclideanClassifier,
-                              evaluate_epochs)
+                              AffineInvariantClassifier, evaluate_epochs)
+from biosignal_lab.ai.covariance import _airm_mean, _airm_tangent
 
 
 def _spatial_data(seed=3):
@@ -46,7 +47,39 @@ def test_covariance_distance_invariant_to_shared_orthogonal_rotation():
     assert np.mean(original.predict(data.X[32:]) == data.y[32:]) == 1
 
 
-@pytest.mark.parametrize("model", ["csp_lda", "log_euclidean"])
+def test_airm_diagonal_geometric_mean_and_congruence_distance():
+    matrices = np.array([np.diag([1., 4.]), np.diag([9., 16.])])
+    mean = _airm_mean(matrices)
+    np.testing.assert_allclose(mean, np.diag([3., 8.]), atol=1e-10)
+    transform = np.array([[2., .4], [.2, .7]])
+    changed = transform @ matrices @ transform.T
+    changed_mean = _airm_mean(changed)
+    np.testing.assert_allclose(changed_mean, transform @ mean @ transform.T, rtol=1e-7, atol=1e-8)
+    np.testing.assert_allclose(_airm_tangent(mean, matrices)[1],
+                               _airm_tangent(changed_mean, changed)[1], rtol=1e-7)
+    with pytest.raises(ValueError, match="positive definite"):
+        _airm_mean(np.array([np.diag([0., 1.])]))
+
+
+def test_affine_classifier_preserves_fit_boundary_and_rejects_bad_input(monkeypatch):
+    data = _spatial_data()
+    original = AffineInvariantClassifier.fit
+    seen = []
+    def checked(self, X, y):
+        seen.append(X.copy())
+        return original(self, X, y)
+    monkeypatch.setattr(AffineInvariantClassifier, "fit", checked)
+    report = evaluate_epochs(data, model="affine_invariant", bootstrap_samples=100)
+    assert report["base_parameters"]["geometry"] == "affine_invariant_riemannian"
+    assert not report["roc"]["available"]
+    assert len(seen) == 6
+    for X, subject in zip(seen, np.unique(data.subjects)):
+        np.testing.assert_array_equal(X, data.X[data.subjects != subject])
+    with pytest.raises(ValueError, match="bounded matrix budget"):
+        original(AffineInvariantClassifier(), np.ones((4, 65, 16)), [0, 1, 0, 1])
+
+
+@pytest.mark.parametrize("model", ["csp_lda", "log_euclidean", "affine_invariant"])
 def test_spatial_loso_and_nested_group_tuning(model):
     data = _spatial_data()
     report = evaluate_epochs(data, model=model, n_components=2, bootstrap_samples=100)
@@ -121,4 +154,16 @@ def test_ai_dashboard_runs_spatial_covariance_pipeline():
     assert not app.exception
     assert app.session_state["ai_report"]["model"] == "csp_lda"
     assert app.session_state["ai_report"]["metrics"]["accuracy"] == 1
+    assert app.session_state["ai_linear_model"] is None
+
+def test_ai_dashboard_runs_affine_invariant_pipeline():
+    pytest.importorskip("streamlit")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "ai_app.py"), default_timeout=60).run()
+    next(select for select in app.selectbox if select.label == "Representation").set_value("Spatial covariance").run()
+    next(select for select in app.selectbox if select.label == "Classifier").set_value("affine_invariant").run()
+    next(button for button in app.button if button.label == "Run grouped evaluation").click().run()
+    assert not app.exception
+    assert app.session_state["ai_report"]["model"] == "affine_invariant"
     assert app.session_state["ai_linear_model"] is None

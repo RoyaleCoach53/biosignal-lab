@@ -65,10 +65,20 @@ of scalp potentials and are not neural source estimates.
 classifier using matrix logarithms of regularized SPD epoch covariance matrices.
 Distances are Frobenius distances in the log-Euclidean domain; this is not an
 affine-invariant Riemannian mean implementation. Shared orthogonal-basis rotation
-invariance and held-out classification are tested. This classifier does not
-produce calibrated probabilities, and neither spatial classifier is currently
-exported as a portable model. Nested search keys include
-`csptransformer__n_components` and `regularization`, respectively.
+invariance and held-out classification are tested.
+
+The separate `evaluate_epochs(dataset, model="affine_invariant")` baseline uses
+affine-invariant SPD distance and an iterative Karcher class mean with a bounded
+64-iteration solver, backtracking and an explicit convergence criterion.
+Nonconvergence fails instead of silently substituting another mean. It is
+available in AI Lab and the Studio covariance evaluation node. Identity
+shrinkage of raw epoch covariance is not invariant under arbitrary invertible
+channel transformations even though the SPD metric is. Matrix-level analytical
+means and congruence-distance tests, subject-disjoint fits and nested tuning
+exercise the stated behavior. The covariance classifiers do not expose
+calibrated probabilities; the spatial baselines are not exported as portable
+models. Nested search keys include `csptransformer__n_components` for CSP and
+`regularization` for covariance classifiers.
 
 ## Leakage boundaries and uncertainty
 
@@ -237,7 +247,7 @@ feature extraction, strict JSON linear inference, manifest/cache integrity,
 temporal Conv1D and EEGNet train/validation/test baselines with strict JSON weights,
 synthetic browser workflows, and analytical/security/regression tests.
 
-Incomplete v0.7/v1.0 gates: affine-invariant Riemannian approaches, additional deep architectures
+Incomplete v0.7/v1.0 gates: further Riemannian estimators and independent task validation, additional deep architectures
 (including recurrent, attention and temporal convolutional networks), real motor imagery/P300/SSVEP/blink/EMG
 task cohorts and their licenses, preprocessing fit checks beyond the caller-supplied
 feature boundary, independent cohorts/review, imbalance interventions, training
